@@ -1,6 +1,8 @@
 using UnityEngine;
 using Unity.Netcode;
 using UnityEngine.Networking;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 public class BaseShooting : NetworkBehaviour
 {
@@ -31,6 +33,12 @@ public class BaseShooting : NetworkBehaviour
     [SerializeField] private Animator FPSAnimator;
     [SerializeField] private WeaponConfig weaponConfig;   
 
+    [Header("UI Animations")]
+
+    [SerializeField] private Animator uiAnimatorCrosshair;
+    [SerializeField] private Animator uiAnimatorCogs;
+    [SerializeField] private ParticleSystem ammoParticles;
+
     private float nextFireTime;
     private bool isBursting;
     private bool isReloading;
@@ -51,11 +59,15 @@ public class BaseShooting : NetworkBehaviour
 
         if (Input.GetKeyDown(reloadKey))
         {
+            uiAnimatorCogs.SetBool("isReloading", true);
+            uiAnimatorCrosshair.SetBool("isReloading", true);
             RequestReloadServerRpc();
         }
 
         if (isReloading)
             return;
+        uiAnimatorCogs.SetBool("isReloading", false);
+        uiAnimatorCrosshair.SetBool("isReloading", false);
         switch (fireMode)
         {
             case FireMode.Single:
@@ -161,7 +173,10 @@ public class BaseShooting : NetworkBehaviour
     {
         if (isReloading || currentAmmo <= 0)
             return;
-
+        
+        uiAnimatorCrosshair.SetTrigger("hasShot");
+        uiAnimatorCogs.SetTrigger("hasShot");
+        ammoParticles.Emit(1);
         currentAmmo--;
         NotifyAmmoChanged();
 

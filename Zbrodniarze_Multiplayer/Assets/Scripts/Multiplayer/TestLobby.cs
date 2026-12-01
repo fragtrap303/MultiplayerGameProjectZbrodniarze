@@ -6,6 +6,7 @@ using Unity.Services.Lobbies;
 using Unity.Services.Lobbies.Models;
 using Unity.Services.Core;
 using UnityEngine;
+using TMPro;
 
 public class TestLobby : MonoBehaviour
 {
@@ -19,6 +20,9 @@ public class TestLobby : MonoBehaviour
     private float lobbyRefreshTimer = 0f;
     private const float LOBBY_REFRESH_INTERVAL = 1.5f; // Refresh lobby every 1.5 seconds
     private string lastRelayCode = ""; // Track if relay code changed
+
+    public GameObject playerListDisplay;
+    public TextMeshProUGUI playerNameDisplay;
 
     private async void Start()
     {
@@ -151,7 +155,7 @@ public class TestLobby : MonoBehaviour
         }
     }
 
-    private async void CreateLobby()
+    public async void CreateLobby()
     {
         try
         {
@@ -294,6 +298,11 @@ public class TestLobby : MonoBehaviour
         foreach (Player player in lobby.Players)
         {
             Debug.Log("Gracz: " + player.Data["PlayerName"].Value + " (ID: " + player.Id + ")");
+            if(playerListDisplay != null)
+            {
+                var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
+                newPlayer.text = player.Data["PlayerName"].Value.ToString();
+            }
         }
     }
 
@@ -329,4 +338,20 @@ public class TestLobby : MonoBehaviour
     public Lobby GetCurrentLobby() => currentLobby;
     public bool IsHost() => isHost;
     public string GetPlayerName() => playerName;
+
+    public void JoinGameUI()
+    {
+        if (isHost && currentLobby != null)
+        {
+            LobbyRelayManager.Instance.HostStartGame(currentLobby);
+        }
+        else if (!isHost && currentLobby != null)
+        {
+            Debug.LogWarning("Czekaj aż host zaplanuje grę!");
+        }
+        else
+        {
+            Debug.LogWarning("Musisz być w lobby!");
+        }
+    }
 }

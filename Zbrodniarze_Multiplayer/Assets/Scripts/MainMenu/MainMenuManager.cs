@@ -5,6 +5,7 @@ public class MainMenuManager : MonoBehaviour
     public Animator mainMenuAnimator;
 
     public GameObject serverList;
+    public GameObject lobbyWindow;
 
     private bool isIntroPlaying;
 
@@ -30,5 +31,10 @@ public class MainMenuManager : MonoBehaviour
     public void goBack()
     {
         mainMenuAnimator.SetTrigger("menu_GoBack");
+    }
+
+    public void openLobbyWindow()
+    {
+        lobbyWindow.SetActive(true);
     }
 }

@@ -1,11 +1,14 @@
-﻿using UnityEngine;
+using UnityEngine;
 using Unity.Netcode;
+using System.Reflection;
+using UnityEngine.UI;
 
 public class Health : NetworkBehaviour
 {
     public GameObject[] joints;
     public Animator anim;
 
+    [SerializeField] private Image healthBar;
     [SerializeField] private float maxHealth = 100f;
 
     private readonly NetworkVariable<float> currentHealth = new NetworkVariable<float>();
@@ -16,7 +19,8 @@ public class Health : NetworkBehaviour
     {
         playerRenderers = GetComponentsInChildren<Renderer>(true);
         playerColliders = GetComponentsInChildren<Collider>(true);
-
+        
+        anim.enabled = true;
         foreach (GameObject joint in joints)
         {
             joint.GetComponent<Rigidbody>().isKinematic = true;
@@ -49,6 +53,8 @@ public class Health : NetworkBehaviour
 
         Debug.Log($"{gameObject.name} HP: {currentHealth.Value}/{maxHealth}");
 
+        healthBar.fillAmount = currentHealth.Value / maxHealth;
+
         if (currentHealth.Value <= 0f)
         {
             Die();
@@ -59,6 +65,7 @@ public class Health : NetworkBehaviour
     {
         Debug.Log($"{gameObject.name} umarł i nie żyje.");
         ApplyDeathState(true);
+
         anim.enabled = false;
         foreach (GameObject joint in joints)
         {

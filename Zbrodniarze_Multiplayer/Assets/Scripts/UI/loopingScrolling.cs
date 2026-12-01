@@ -1,32 +1,24 @@
 
 using UnityEngine;
+using UnityEngine.UI;
 
 public class loopingScrolling : MonoBehaviour
 {
-    public float maxX = 18.24f;
-    public float speed = 2f;
-    public int direction = 1;
-
-    private float startY;
-    private float startZ;
-
-    void Start()
-    {
-        startY = transform.position.y;
-        startZ = transform.position.z;
-    }
+    public RawImage image;
+    public RawImage image2;
+    public Vector2 speed = new Vector2(0.1f, 0f);
 
     void Update()
     {
-        transform.position += Vector3.right * speed * direction * Time.deltaTime;
+        Rect r = image.uvRect;
+        r.position += speed * Time.deltaTime;
+        image.uvRect = r;
 
-        if (direction == 1 && transform.position.x >= maxX)
+        if (image2 != null);
         {
-            transform.position = new Vector3(0f, startY, startZ);
-        }
-        else if (direction == -1 && transform.position.x <= 0f)
-        {
-            transform.position = new Vector3(maxX, startY, startZ);
+            Rect r2 = image2.uvRect;
+            r2.position += speed * Time.deltaTime;
+            image2.uvRect = r2;
         }
     }
 }

@@ -20,7 +20,7 @@ public class WeaponSelectionUI : MonoBehaviour
 
     private void Awake()
     {
-        panel.SetActive(false);
+        gameObject.SetActive(false);
     }
 
     public void Show(int[] tileSeeds)
@@ -77,9 +77,9 @@ public class WeaponSelectionUI : MonoBehaviour
                     : w.fireMode == FireMode.Automatic ? "Automat" : "Seria";
         string mods = string.Join("\n", w.modifierLabels);
         return $"<b>{mode}</b>\n" +
-               $"Obra¿enia: {w.damage}\n" +
-               $"Szybkostrzelnoœæ: {1f / w.fireRate:0.#}/s\n" +
+               $"Obraï¿½enia: {w.damage}\n" +
+               $"Szybkostrzelnoï¿½ï¿½: {1f / w.fireRate:0.#}/s\n" +
                $"Magazynek: {w.magazineSize}\n" +
-               $"Prze³adowanie: {w.reloadTime:0.#}s\n\n{mods}";
+               $"Przeï¿½adowanie: {w.reloadTime:0.#}s\n\n{mods}";
     }
 }
