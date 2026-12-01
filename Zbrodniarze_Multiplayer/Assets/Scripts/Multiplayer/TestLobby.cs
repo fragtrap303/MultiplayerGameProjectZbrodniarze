@@ -155,10 +155,16 @@ public class TestLobby : MonoBehaviour
         }
     }
 
-    public async void CreateLobby()
+    private async void CreateLobby()
     {
         try
         {
+            // Leave the previous lobby if you're already in one
+            if (currentLobby != null)
+            {
+                await LeaveLobby();
+            }
+
             string LobbyName = "TestLobby";
             int MaxPlayers = 2;
             CreateLobbyOptions createLobbyOptions = new CreateLobbyOptions
@@ -168,7 +174,7 @@ public class TestLobby : MonoBehaviour
                 Data = new Dictionary<string, DataObject>
                 {
                     { "NumberOfRounds", new DataObject(DataObject.VisibilityOptions.Public, "5", DataObject.IndexOptions.S1) },
-                    { "RelayJoinCode", new DataObject(DataObject.VisibilityOptions.Public, "", DataObject.IndexOptions.S2) }  // Changed to S2
+                    { "RelayJoinCode", new DataObject(DataObject.VisibilityOptions.Public, "", DataObject.IndexOptions.S2) }
                 }
             };
 
@@ -256,7 +262,7 @@ public class TestLobby : MonoBehaviour
         }
     }
 
-    private async void LeaveLobby()
+    private async Task LeaveLobby()
     {
         try
         {
@@ -331,6 +337,34 @@ public class TestLobby : MonoBehaviour
         catch (LobbyServiceException e)
         {
             Debug.LogError("Błąd przy aktualizacji lobby: " + e);
+        }
+    }
+
+    public async Task<List<Lobby>> GetLobbiesList()
+    {
+        try
+        {
+            QueryLobbiesOptions queryLobbiesOptions = new QueryLobbiesOptions
+            {
+                Count = 25,
+                Filters = new List<QueryFilter>
+                {
+                    new QueryFilter(QueryFilter.FieldOptions.AvailableSlots, "0", QueryFilter.OpOptions.GT)
+                },
+                Order = new List<QueryOrder>
+                {
+                    new QueryOrder(false, QueryOrder.FieldOptions.Created)
+                }
+            };
+            QueryResponse queryResponse = await LobbyService.Instance.QueryLobbiesAsync();
+
+            Debug.Log("Lobbies found: " + queryResponse.Results.Count);
+            return queryResponse.Results;
+        }
+        catch (LobbyServiceException e)
+        {
+            Debug.LogError("Błąd przy liście lobby: " + e);
+            return new List<Lobby>();
         }
     }
 
