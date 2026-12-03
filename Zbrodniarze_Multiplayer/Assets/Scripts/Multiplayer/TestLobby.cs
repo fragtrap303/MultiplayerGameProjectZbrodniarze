@@ -21,6 +21,9 @@ public class TestLobby : MonoBehaviour
     private const float LOBBY_REFRESH_INTERVAL = 1.5f; // Refresh lobby every 1.5 seconds
     private string lastRelayCode = ""; // Track if relay code changed
 
+    private int playerCount;
+    [SerializeField] private GameObject readyIcons;
+
     public GameObject playerListDisplay;
     public TextMeshProUGUI playerNameDisplay;
 
@@ -227,6 +230,8 @@ public class TestLobby : MonoBehaviour
 
             string LobbyName = "TestLobby";
             int MaxPlayers = 2;
+            playerCount = 0;
+            readyIcons.SetActive(false);
             CreateLobbyOptions createLobbyOptions = new CreateLobbyOptions
             {
                 IsPrivate = false,
@@ -408,6 +413,18 @@ public class TestLobby : MonoBehaviour
             if (lobby.Data != null && lobby.Data.ContainsKey("NumberOfRounds") && lobby.Data["NumberOfRounds"] != null)
             {
                 numRounds = lobby.Data["NumberOfRounds"].Value;
+                playerCount += 1;
+                Debug.Log(playerCount);
+                if(playerCount == 1)
+                {
+                    var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
+                    newPlayer.text = player.Data["PlayerName"].Value.ToString();
+                }
+                if(playerCount == 2)
+                {
+                    playerNameDisplay.text = player.Data["PlayerName"].Value.ToString();
+                    readyIcons.SetActive(true);
+                }
             }
 
             Debug.Log("Gracze w lobby: " + lobby.Name + " (ID: " + lobby.Id + ") (Liczba rund: " + numRounds + ")");
