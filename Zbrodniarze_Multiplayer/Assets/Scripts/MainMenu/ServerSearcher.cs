@@ -1,16 +1,23 @@
-using UnityEngine;
+﻿using UnityEngine;
 using TMPro;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 using Unity.Services.Core;
 using Unity.Services.Lobbies.Models;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 public class ServerSearcher : MonoBehaviour
 {
     public GameObject serverButton;
-    public Transform serverListContainer; // Assign the parent container in Inspector
+    public Transform serverListContainer;
+    
+    [Header("UI Windows")]
+    public GameObject serverListWindow;
+    public GameObject lobbyWindow;
     
     private List<Lobby> currentLobbies = new List<Lobby>();
+    private bool isJoining = false;
 
     void Update()
     {
@@ -24,25 +31,27 @@ public class ServerSearcher : MonoBehaviour
     {
         try
         {
-            // Initialize Unity Services if not already done
             if (!UnityServices.State.Equals(ServicesInitializationState.Initialized))
             {
                 await UnityServices.InitializeAsync();
                 Debug.Log("UnityServices initialized successfully");
             }
 
-            // Wait for player authentication (TestRelay handles this)
             if (TestRelay.Instance != null)
             {
                 await TestRelay.Instance.WaitForAuthentication();
                 Debug.Log("Player authenticated, now querying lobbies...");
                 
-                // Now safely call RefreshServerDisplay to load lobbies
                 RefreshServerDisplay();
+                
+                if (serverListWindow != null)
+                    serverListWindow.SetActive(true);
+                if (lobbyWindow != null)
+                    lobbyWindow.SetActive(false);
             }
             else
             {
-                Debug.LogWarning("TestRelay.Instance is null. Make sure TestRelay is initialized first.");
+                Debug.LogWarning("TestRelay.Instance is null");
             }
         }
         catch (System.Exception e)
@@ -51,16 +60,14 @@ public class ServerSearcher : MonoBehaviour
         }
     }
 
-    private async void RefreshServerDisplay()
+    public async void RefreshServerDisplay()
     {
         try
         {
             if (TestLobby.Instance != null)
             {
-                // Get the list of lobbies from TestLobby
                 currentLobbies = await TestLobby.Instance.GetLobbiesList();
 
-                // Clear existing lobby buttons
                 if (serverListContainer != null)
                 {
                     foreach (Transform child in serverListContainer)
@@ -71,51 +78,41 @@ public class ServerSearcher : MonoBehaviour
 
                 Debug.Log($"Creating UI for {currentLobbies.Count} lobbies");
 
-                // Create a button for each lobby
+                int buttonIndex = 0;
                 foreach (Lobby lobby in currentLobbies)
                 {
                     GameObject newButton = Instantiate(serverButton, serverListContainer);
-                    
-                    // Set the server name
-                    TextMeshProUGUI serverNameDisplay = newButton.GetComponentInChildren<TextMeshProUGUI>(true);
-                    if (serverNameDisplay != null)
-                    {
-                        serverNameDisplay.text = lobby.Name;
-                    }
+                    newButton.name = $"LobbyButton_{buttonIndex}";
+                    newButton.SetActive(true);
 
-                    // Set password icon visibility (check if lobby is private)
-                    Image passwordIcon = newButton.transform.Find("Button/StatusIcon")?.GetComponent<Image>();
-                    if (passwordIcon != null)
-                    {
-                        passwordIcon.color = lobby.IsPrivate ? 
-                            new Color32(255, 255, 255, 100) : 
-                            new Color32(255, 255, 255, 0);
-                    }
-
-                    // Set progress/player count icon
-                    Image progressIcon = newButton.transform.Find("Button/PasswordIcon")?.GetComponent<Image>();
-                    if (progressIcon != null)
-                    {
-                        bool isInProgress = lobby.AvailableSlots <= 0;
-                        progressIcon.color = isInProgress ? 
-                            new Color32(255, 255, 255, 100) : 
-                            new Color32(255, 255, 255, 0);
-                    }
-
-                    // Add click listener to join lobby
                     Button button = newButton.GetComponent<Button>();
+
+                    if (button == null)
+                    {
+                        button = newButton.GetComponentInChildren<Button>();
+                    }
+
                     if (button != null)
                     {
-                        string lobbyCode = lobby.LobbyCode;
-                        button.onClick.AddListener(() => JoinLobby(lobbyCode));
+                        // Use Lobby ID instead of Code
+                        string lobbyId = lobby.Id;
+                        string lobbyName = lobby.Name ?? "Unnamed Lobby";
+
+                        button.onClick.AddListener(() =>
+                        {
+                            if (!isJoining)
+                            {
+                                OnLobbyButtonClicked(lobbyId, lobbyName);
+                            }
+                        });
+
+                        AddEventTrigger(button.gameObject, lobbyId, lobbyName);
+
+                        Debug.Log($"[Setup] Lobby: {lobbyName}, ID: {lobbyId}");
                     }
 
-                    Debug.Log($"Created button for lobby: {lobby.Name} (Players: {lobby.Players.Count}/{lobby.MaxPlayers})");
+                    buttonIndex++;
                 }
-            }
-            else
-            {
-                Debug.LogWarning("TestLobby.Instance is null");
             }
         }
         catch (System.Exception e)
@@ -124,10 +121,139 @@ public class ServerSearcher : MonoBehaviour
         }
     }
 
-    private async void JoinLobby(string lobbyCode)
+    private async void JoinLobby(string lobbyId, string lobbyName)
     {
-        Debug.Log($"Attempting to join lobby with code: {lobbyCode}");
-        // You can implement the join logic here
-        // TestLobby.Instance.JoinLobbyByCode(lobbyCode);
+        if (isJoining) return;
+
+        try
+        {
+            isJoining = true;
+            Debug.Log($"[JoinLobby] Joining lobby: {lobbyName} with ID: {lobbyId}");
+
+            if (string.IsNullOrEmpty(lobbyId))
+            {
+                Debug.LogError("[JoinLobby] Error: lobbyId is null or empty!");
+                return;
+            }
+
+            if (TestLobby.Instance == null)
+            {
+                Debug.LogError("[JoinLobby] TestLobby.Instance is null!");
+                return;
+            }
+
+            Debug.Log("[JoinLobby] Calling TestLobby.JoinLobbyById...");
+            await TestLobby.Instance.JoinLobbyById(lobbyId);
+
+            Debug.Log($"[JoinLobby] ✓ Successfully joined lobby: {lobbyName}");
+
+            // Check windows exist before trying to change them
+            if (serverListWindow == null)
+            {
+                Debug.LogError("[JoinLobby] serverListWindow is not assigned in Inspector!");
+            }
+            else
+            {
+                serverListWindow.SetActive(false);
+                Debug.Log("[JoinLobby] Closed server list window");
+            }
+
+            if (lobbyWindow == null)
+            {
+                Debug.LogError("[JoinLobby] lobbyWindow is not assigned in Inspector!");
+            }
+            else
+            {
+                lobbyWindow.SetActive(true);
+                Debug.Log("[JoinLobby] Opened lobby window");
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[JoinLobby] Exception: {e.GetType().Name}: {e.Message}");
+            Debug.LogError($"[JoinLobby] Stack trace: {e.StackTrace}");
+            isJoining = false;
+        }
     }
+
+    private void AddEventTrigger(GameObject buttonGO, string lobbyCode, string lobbyName)
+    {
+        EventTrigger trigger = buttonGO.GetComponent<EventTrigger>();
+        if (trigger == null)
+        {
+            trigger = buttonGO.AddComponent<EventTrigger>();
+        }
+
+        EventTrigger.Entry entry = new EventTrigger.Entry();
+        entry.eventID = EventTriggerType.PointerClick;
+        entry.callback.AddListener((data) => 
+        {
+            if (!isJoining)
+            {
+                OnLobbyButtonClicked(lobbyCode, lobbyName);
+            }
+        });
+        trigger.triggers.Add(entry);
+    }
+
+    private void OnLobbyButtonClicked(string lobbyCode, string lobbyName)
+    {
+        Debug.Log($"[Click] Attempting to join: {lobbyName}");
+        JoinLobby(lobbyCode, lobbyName);
+    }
+
+    //private async void JoinLobby(string lobbyCode, string lobbyName)
+    //{
+    //    if (isJoining) return;
+        
+    //    try
+    //    {
+    //        isJoining = true;
+    //        Debug.Log($"[JoinLobby] Joining lobby: {lobbyName} with code: {lobbyCode}");
+            
+    //        if (string.IsNullOrEmpty(lobbyCode))
+    //        {
+    //            Debug.LogError("[JoinLobby] Error: lobbyCode is null or empty!");
+    //            return;
+    //        }
+            
+    //        if (TestLobby.Instance != null)
+    //        {
+    //            await TestLobby.Instance.JoinLobbyByCode(lobbyCode);
+                
+    //            Debug.Log($"[JoinLobby] ✓ Successfully joined lobby: {lobbyName}");
+                
+    //            if (serverListWindow != null)
+    //                serverListWindow.SetActive(false);
+                
+    //            if (lobbyWindow != null)
+    //                lobbyWindow.SetActive(true);
+    //        }
+    //        else
+    //        {
+    //            Debug.LogError("[JoinLobby] TestLobby.Instance is null!");
+    //        }
+    //    }
+    //    catch (Unity.Services.Lobbies.LobbyServiceException e) when (e.Message.Contains("player is already a member"))
+    //    {
+    //        Debug.LogWarning($"[JoinLobby] You are already in this lobby!");
+            
+    //        if (serverListWindow != null)
+    //            serverListWindow.SetActive(false);
+    //        if (lobbyWindow != null)
+    //            lobbyWindow.SetActive(true);
+    //    }
+    //    catch (Unity.Services.Lobbies.LobbyServiceException e) when (e.Message.Contains("request_rate_limited"))
+    //    {
+    //        Debug.LogWarning($"[JoinLobby] API rate limited. Please wait a moment and try again.");
+    //    }
+    //    catch (System.Exception e)
+    //    {
+    //        Debug.LogError($"[JoinLobby] Error: {e.Message}");
+    //    }
+    //    finally
+    //    {
+    //        isJoining = false;
+    //    }
+    //}
 }

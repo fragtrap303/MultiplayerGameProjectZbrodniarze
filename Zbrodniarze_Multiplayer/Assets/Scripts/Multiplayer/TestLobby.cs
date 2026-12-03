@@ -113,6 +113,9 @@ public class TestLobby : MonoBehaviour
         {
             currentLobby = await LobbyService.Instance.GetLobbyAsync(currentLobby.Id);
 
+            // Update the UI with the refreshed player list
+            UpdatePlayerListDisplay();
+
             // Sprawdź czy kod relay się pojawił w danych lobby (client detection)
             if (!isHost && currentLobby.Data.ContainsKey("RelayJoinCode"))
             {
@@ -131,7 +134,64 @@ public class TestLobby : MonoBehaviour
         }
         catch (LobbyServiceException e)
         {
-            Debug.LogError("Błąd przy odświeżaniu lobby: " + e);
+            Debug.LogError("Błąd przy odświeżeniu lobby: " + e);
+        }
+    }
+
+    private void UpdatePlayerListDisplay()
+    {
+        if (currentLobby == null) return;
+
+        try
+        {
+            // Clear existing player list UI
+            if (playerListDisplay != null)
+            {
+                foreach (Transform child in playerListDisplay.transform)
+                {
+                    Destroy(child.gameObject);
+                }
+            }
+
+            // Safely access NumberOfRounds with null checking
+            string numRounds = "N/A";
+            if (currentLobby.Data != null && currentLobby.Data.ContainsKey("NumberOfRounds") && currentLobby.Data["NumberOfRounds"] != null)
+            {
+                numRounds = currentLobby.Data["NumberOfRounds"].Value;
+            }
+
+            Debug.Log("Gracze w lobby: " + currentLobby.Name + " (ID: " + currentLobby.Id + ") (Liczba rund: " + numRounds + ")");
+
+            if (currentLobby.Players != null)
+            {
+                foreach (Player player in currentLobby.Players)
+                {
+                    try
+                    {
+                        string playerName = "Unknown";
+                        if (player.Data != null && player.Data.ContainsKey("PlayerName") && player.Data["PlayerName"] != null)
+                        {
+                            playerName = player.Data["PlayerName"].Value;
+                        }
+
+                        Debug.Log("Gracz: " + playerName + " (ID: " + player.Id + ")");
+
+                        if (playerListDisplay != null && playerNameDisplay != null)
+                        {
+                            var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
+                            newPlayer.text = playerName;
+                        }
+                    }
+                    catch (System.Exception e)
+                    {
+                        Debug.LogWarning("Error processing player: " + e.Message);
+                    }
+                }
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError("Error updating player list display: " + e.Message);
         }
     }
 
@@ -186,10 +246,43 @@ public class TestLobby : MonoBehaviour
 
             Debug.Log("Stworzyłem lobby: " + lobby.Name);
             PrintPlayers(currentLobby);
+            SwitchToLobbyWindow();
         }
         catch (LobbyServiceException e)
         {
             Debug.LogError("Błąd przy tworzeniu lobby: " + e);
+        }
+    }
+
+    // Public method for UI button to call with window switching
+    public async void CreateLobbyFromUI()
+    {
+        CreateLobby();
+        // Wait for lobby creation to complete, then switch windows
+        await System.Threading.Tasks.Task.Delay(500); // Small delay to ensure lobby is created
+
+        if (currentLobby != null)
+        {
+            SwitchToLobbyWindow();
+        }
+    }
+
+    private void SwitchToLobbyWindow()
+    {
+        ServerSearcher serverSearcher = FindFirstObjectByType<ServerSearcher>();
+        if (serverSearcher != null)
+        {
+            if (serverSearcher.serverListWindow != null)
+                serverSearcher.serverListWindow.SetActive(false);
+
+            if (serverSearcher.lobbyWindow != null)
+                serverSearcher.lobbyWindow.SetActive(true);
+
+            Debug.Log("[CreateLobby] Switched to lobby window");
+        }
+        else
+        {
+            Debug.LogError("[CreateLobby] ServerSearcher not found in scene!");
         }
     }
 
@@ -209,7 +302,7 @@ public class TestLobby : MonoBehaviour
                     new QueryOrder(false, QueryOrder.FieldOptions.Created)
                 }
             };
-            QueryResponse queryResponse = await LobbyService.Instance.QueryLobbiesAsync();
+            QueryResponse queryResponse = await LobbyService.Instance.QueryLobbiesAsync(queryLobbiesOptions);
 
             Debug.Log("Lobbies found: " + queryResponse.Results.Count);
             foreach (Lobby lobby in queryResponse.Results)
@@ -223,16 +316,22 @@ public class TestLobby : MonoBehaviour
         }
     }
 
-    private async void JoinLobbyByCode(string lobbyCode)
+    public async Task JoinLobbyByCode(string lobbyCode)
     {
         try
         {
-            Lobby joinedLobby = await Lobbies.Instance.JoinLobbyByCodeAsync(lobbyCode);
+            JoinLobbyByCodeOptions joinOptions = new JoinLobbyByCodeOptions
+            {
+                Player = GetPlayer()
+            };
+
+            Lobby joinedLobby = await Lobbies.Instance.JoinLobbyByCodeAsync(lobbyCode, joinOptions);
             currentLobby = joinedLobby;
             isHost = false;
 
             Debug.Log("Dołączyłem do lobby: " + lobbyCode);
             PrintPlayers(currentLobby);
+            UpdatePlayerListDisplay();
         }
         catch (LobbyServiceException e)
         {
@@ -255,6 +354,7 @@ public class TestLobby : MonoBehaviour
             Debug.Log("Dołączyłem do lobby " + joinedLobby.Name);
 
             PrintPlayers(joinedLobby);
+            UpdatePlayerListDisplay();
         }
         catch (LobbyServiceException e)
         {
@@ -291,7 +391,8 @@ public class TestLobby : MonoBehaviour
         {
             Data = new Dictionary<string, PlayerDataObject>
             {
-                { "PlayerName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, playerName) }
+                // Use Public visibility so all players can see each other's names
+                { "PlayerName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, playerName) }
             }
         };
     }
@@ -300,15 +401,41 @@ public class TestLobby : MonoBehaviour
     {
         if (lobby == null) return;
 
-        Debug.Log("Gracze w lobby: " + lobby.Name + " (ID: " + lobby.Id + ")" + " (Liczba rund: " + lobby.Data["NumberOfRounds"].Value + ")");
-        foreach (Player player in lobby.Players)
+        try
         {
-            Debug.Log("Gracz: " + player.Data["PlayerName"].Value + " (ID: " + player.Id + ")");
-            if(playerListDisplay != null)
+            // Safely access NumberOfRounds with null checking
+            string numRounds = "N/A";
+            if (lobby.Data != null && lobby.Data.ContainsKey("NumberOfRounds") && lobby.Data["NumberOfRounds"] != null)
             {
-                var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
-                newPlayer.text = player.Data["PlayerName"].Value.ToString();
+                numRounds = lobby.Data["NumberOfRounds"].Value;
             }
+
+            Debug.Log("Gracze w lobby: " + lobby.Name + " (ID: " + lobby.Id + ") (Liczba rund: " + numRounds + ")");
+
+            if (lobby.Players != null)
+            {
+                foreach (Player player in lobby.Players)
+                {
+                    try
+                    {
+                        string playerName = "Unknown";
+                        if (player.Data != null && player.Data.ContainsKey("PlayerName") && player.Data["PlayerName"] != null)
+                        {
+                            playerName = player.Data["PlayerName"].Value;
+                        }
+
+                        Debug.Log("Gracz: " + playerName + " (ID: " + player.Id + ")");
+                    }
+                    catch (System.Exception e)
+                    {
+                        Debug.LogWarning("Error processing player: " + e.Message);
+                    }
+                }
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError("Error printing players: " + e.Message);
         }
     }
 
@@ -356,15 +483,62 @@ public class TestLobby : MonoBehaviour
                     new QueryOrder(false, QueryOrder.FieldOptions.Created)
                 }
             };
-            QueryResponse queryResponse = await LobbyService.Instance.QueryLobbiesAsync();
+
+            QueryResponse queryResponse = await LobbyService.Instance.QueryLobbiesAsync(queryLobbiesOptions);
 
             Debug.Log("Lobbies found: " + queryResponse.Results.Count);
+
+            foreach (Lobby lobby in queryResponse.Results)
+            {
+                Debug.Log($"Lobby: {lobby.Name}, ID: {lobby.Id}, Code: {lobby.LobbyCode}");
+            }
+
             return queryResponse.Results;
         }
         catch (LobbyServiceException e)
         {
             Debug.LogError("Błąd przy liście lobby: " + e);
             return new List<Lobby>();
+        }
+    }
+
+    public async Task JoinLobbyById(string lobbyId)
+    {
+        try
+        {
+            Debug.Log("Attempting to join lobby by ID: " + lobbyId);
+
+            // Create join options with player data
+            JoinLobbyByIdOptions joinOptions = new JoinLobbyByIdOptions
+            {
+                Player = GetPlayer()
+            };
+
+            // Actually join the lobby with player data
+            Lobby joinedLobby = await LobbyService.Instance.JoinLobbyByIdAsync(lobbyId, joinOptions);
+
+            if (joinedLobby == null)
+            {
+                Debug.LogError("Error: JoinLobbyByIdAsync returned null!");
+                return;
+            }
+
+            currentLobby = joinedLobby;
+            isHost = false;
+
+            Debug.Log("Dołączyłem do lobby: " + joinedLobby.Name);
+            PrintPlayers(currentLobby);
+
+            // Immediately update the player list display
+            UpdatePlayerListDisplay();
+        }
+        catch (LobbyServiceException e)
+        {
+            Debug.LogError("Błąd przy dołączaniu do lobby: " + e);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError("Unexpected error in JoinLobbyById: " + e);
         }
     }
 
