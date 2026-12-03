@@ -32,6 +32,8 @@ public class BaseShooting : NetworkBehaviour
     [SerializeField] private Animator playerAnimator;
     [SerializeField] private Animator FPSAnimator;
     [SerializeField] private WeaponConfig weaponConfig;   
+    [SerializeField] private shootParticlesPlay shootParticles;
+    [SerializeField] private GameObject flashlight;
 
     [Header("UI Animations")]
 
@@ -81,6 +83,19 @@ public class BaseShooting : NetworkBehaviour
             case FireMode.Burst:
                 HandleBurstFire();
                 break;
+        }
+
+        if(Input.GetKeyDown(KeyCode.F))
+        {
+            switch(flashlight.activeSelf) 
+            {
+                case true:
+                    flashlight.SetActive(false);
+                    break;
+                case false:
+                    flashlight.SetActive(true);
+                    break;
+            }
         }
     }
 
@@ -176,6 +191,7 @@ public class BaseShooting : NetworkBehaviour
         
         uiAnimatorCrosshair.SetTrigger("hasShot");
         uiAnimatorCogs.SetTrigger("hasShot");
+        shootParticles.ShootParticles();
         ammoParticles.Emit(1);
         currentAmmo--;
         NotifyAmmoChanged();
