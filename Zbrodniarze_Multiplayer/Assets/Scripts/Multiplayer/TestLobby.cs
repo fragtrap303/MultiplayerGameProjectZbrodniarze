@@ -22,10 +22,19 @@ public class TestLobby : MonoBehaviour
     private string lastRelayCode = ""; // Track if relay code changed
 
     private int playerCount;
+    private bool isPlayerReady = false; // Track if this player is ready
+
     [SerializeField] private GameObject readyIcons;
+    [SerializeField] private UnityEngine.UI.Button startGameButton; // Set this in Inspector
 
     public GameObject playerListDisplay;
     public TextMeshProUGUI playerNameDisplay;
+
+    private bool isRefreshing = false; // Prevent concurrent refresh requests
+    private bool isAutoRefreshing = false;
+    private bool isUpdateRefreshing = false;
+    private float lastUpdateTime = 0f;
+    private const float MIN_UPDATE_INTERVAL = 0.5f;
 
     private async void Start()
     {
@@ -47,13 +56,19 @@ public class TestLobby : MonoBehaviour
     private void Update()
     {
         // Auto-refresh lobby every few seconds to see updated player list
-        if (currentLobby != null)
+        if (currentLobby != null && !isAutoRefreshing)
         {
             lobbyRefreshTimer += Time.deltaTime;
             if (lobbyRefreshTimer >= LOBBY_REFRESH_INTERVAL)
             {
                 lobbyRefreshTimer = 0f;
-                RefreshLobby();
+
+                // Allow auto-refresh even if manual update is happening
+                // Just skip if we did a manual update very recently
+                if (Time.time - lastUpdateTime >= MIN_UPDATE_INTERVAL)
+                {
+                    AutoRefreshLobby(); // Non-awaited auto-refresh
+                }
             }
         }
 
@@ -108,36 +123,87 @@ public class TestLobby : MonoBehaviour
         HandleLobbyHeartbeat();
     }
 
+    private async void AutoRefreshLobby()
+    {
+        if (currentLobby == null || isAutoRefreshing) return;
+
+        try
+        {
+            isAutoRefreshing = true;
+
+            Debug.Log("[AutoRefreshLobby] Auto-refreshing lobby data...");
+            Lobby latestLobby = await LobbyService.Instance.GetLobbyAsync(currentLobby.Id);
+
+            if (latestLobby != null)
+            {
+                currentLobby = latestLobby;
+                Debug.Log("[AutoRefreshLobby]  Lobby auto-refreshed");
+
+                // Update UI with latest data
+                PrintPlayers(currentLobby);
+
+                // Check for relay code (client detection)
+                if (!isHost && currentLobby.Data.ContainsKey("RelayJoinCode"))
+                {
+                    string relayCode = currentLobby.Data["RelayJoinCode"].Value;
+
+                    if (!string.IsNullOrEmpty(relayCode) && relayCode != lastRelayCode)
+                    {
+                        lastRelayCode = relayCode;
+                        Debug.Log($"[AutoRefreshLobby] Client detected relay code: {relayCode}. Joining game...");
+                        LobbyRelayManager.Instance.ClientJoinGame(relayCode);
+                    }
+                }
+            }
+        }
+        catch (LobbyServiceException e)
+        {
+            Debug.LogError($"[AutoRefreshLobby] Error: {e.Message}");
+        }
+        finally
+        {
+            isAutoRefreshing = false;
+        }
+    }
+
     private async Task RefreshLobby()
     {
         if (currentLobby == null) return;
 
+        if (isUpdateRefreshing)
+        {
+            Debug.LogWarning("[RefreshLobby] Manual update already in progress - waiting...");
+            return;
+        }
+
         try
         {
+            Debug.Log("[RefreshLobby] Manually refreshing lobby data from server...");
             currentLobby = await LobbyService.Instance.GetLobbyAsync(currentLobby.Id);
+            Debug.Log("[RefreshLobby] Lobby manually refreshed successfully");
 
             // Update the UI with the refreshed player list
-            UpdatePlayerListDisplay();
+            if (currentLobby != null)
+            {
+                PrintPlayers(currentLobby);
+            }
 
-            // Sprawdź czy kod relay się pojawił w danych lobby (client detection)
+            // Check for relay code
             if (!isHost && currentLobby.Data.ContainsKey("RelayJoinCode"))
             {
                 string relayCode = currentLobby.Data["RelayJoinCode"].Value;
 
-                // Test czy kod relay się zmienił i nie jest pusty
                 if (!string.IsNullOrEmpty(relayCode) && relayCode != lastRelayCode)
                 {
                     lastRelayCode = relayCode;
-                    Debug.Log($"Client detected relay code: {relayCode}. Joining game...");
-
-                    // Klient dołącza do gry z kodem relay
+                    Debug.Log($"[RefreshLobby] Client detected relay code: {relayCode}. Joining game...");
                     LobbyRelayManager.Instance.ClientJoinGame(relayCode);
                 }
             }
         }
         catch (LobbyServiceException e)
         {
-            Debug.LogError("Błąd przy odświeżeniu lobby: " + e);
+            Debug.LogError($"[RefreshLobby] Error: {e.Message}");
         }
     }
 
@@ -367,6 +433,19 @@ public class TestLobby : MonoBehaviour
         }
     }
 
+    private void ClearPlayerListUI()
+    {
+        if (playerListDisplay != null)
+        {
+            foreach (Transform child in playerListDisplay.transform)
+            {
+                Destroy(child.gameObject);
+            }
+        }
+        playerUIElements.Clear();
+        playerCount = 0;
+    }
+
     private async Task LeaveLobby()
     {
         try
@@ -378,6 +457,10 @@ public class TestLobby : MonoBehaviour
                 currentLobby = null;
                 hostLobby = null;
                 isHost = false;
+                isPlayerReady = false;
+
+                // Clear the UI
+                ClearPlayerListUI();
             }
             else
             {
@@ -390,17 +473,25 @@ public class TestLobby : MonoBehaviour
         }
     }
 
+    public async void OnLobbyWindowClosed()
+    {
+        Debug.Log("Lobby window closed - leaving lobby on server");
+        await LeaveLobby();
+    }
+
     private Player GetPlayer()
     {
         return new Player
         {
             Data = new Dictionary<string, PlayerDataObject>
             {
-                // Use Public visibility so all players can see each other's names
-                { "PlayerName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, playerName) }
+                { "PlayerName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, playerName) },
+                { "IsReady", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, "false") }
             }
         };
     }
+    
+    private Dictionary<string, TextMeshProUGUI> playerUIElements = new Dictionary<string, TextMeshProUGUI>();
 
     private void PrintPlayers(Lobby lobby)
     {
@@ -413,21 +504,12 @@ public class TestLobby : MonoBehaviour
             if (lobby.Data != null && lobby.Data.ContainsKey("NumberOfRounds") && lobby.Data["NumberOfRounds"] != null)
             {
                 numRounds = lobby.Data["NumberOfRounds"].Value;
-                playerCount += 1;
-                Debug.Log(playerCount);
-                if(playerCount == 1)
-                {
-                    var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
-                    newPlayer.text = player.Data["PlayerName"].Value.ToString();
-                }
-                if(playerCount == 2)
-                {
-                    playerNameDisplay.text = player.Data["PlayerName"].Value.ToString();
-                    readyIcons.SetActive(true);
-                }
             }
 
             Debug.Log("Gracze w lobby: " + lobby.Name + " (ID: " + lobby.Id + ") (Liczba rund: " + numRounds + ")");
+
+            playerCount = 0;
+            HashSet<string> currentPlayerIds = new HashSet<string>();
 
             if (lobby.Players != null)
             {
@@ -435,13 +517,43 @@ public class TestLobby : MonoBehaviour
                 {
                     try
                     {
+                        string playerId = player.Id;
+                        currentPlayerIds.Add(playerId);
+                        playerCount += 1;
+
                         string playerName = "Unknown";
                         if (player.Data != null && player.Data.ContainsKey("PlayerName") && player.Data["PlayerName"] != null)
                         {
                             playerName = player.Data["PlayerName"].Value;
                         }
 
-                        Debug.Log("Gracz: " + playerName + " (ID: " + player.Id + ")");
+                        bool playerReady = false;
+                        if (player.Data != null && player.Data.ContainsKey("IsReady") && player.Data["IsReady"] != null)
+                        {
+                            playerReady = player.Data["IsReady"].Value == "true";
+                        }
+
+                        Debug.Log("Gracz: " + playerName + " (ID: " + playerId + ", Ready: " + playerReady + ")");
+
+                        // Check if this player already has a UI element
+                        if (playerUIElements.ContainsKey(playerId))
+                        {
+                            // Update existing UI element
+                            TextMeshProUGUI existingPlayerUI = playerUIElements[playerId];
+                            existingPlayerUI.text = playerName;
+                            Debug.Log("Updated existing player UI: " + playerName);
+                        }
+                        else
+                        {
+                            // Create new UI element for this player
+                            if (playerListDisplay != null && playerNameDisplay != null)
+                            {
+                                var newPlayer = Instantiate(playerNameDisplay, playerListDisplay.transform);
+                                newPlayer.text = playerName;
+                                playerUIElements[playerId] = newPlayer;
+                                Debug.Log("Created new player UI: " + playerName);
+                            }
+                        }
                     }
                     catch (System.Exception e)
                     {
@@ -449,10 +561,50 @@ public class TestLobby : MonoBehaviour
                     }
                 }
             }
+
+            // Remove UI elements for players who left the lobby
+            List<string> playersToRemove = new List<string>();
+            foreach (string playerId in playerUIElements.Keys)
+            {
+                if (!currentPlayerIds.Contains(playerId))
+                {
+                    TextMeshProUGUI playerUI = playerUIElements[playerId];
+                    if (playerUI != null)
+                    {
+                        Debug.Log("Removing player UI for departed player: " + playerId);
+                        Destroy(playerUI.gameObject);
+                    }
+                    playersToRemove.Add(playerId);
+                }
+            }
+
+            // Clean up the dictionary
+            foreach (string playerId in playersToRemove)
+            {
+                playerUIElements.Remove(playerId);
+            }
+
+            // Show ready icons when both players are present
+            if (playerCount >= 2 && readyIcons != null)
+            {
+                readyIcons.SetActive(true);
+            }
+
+            // Update start button state
+            UpdateStartButtonState();
         }
         catch (System.Exception e)
         {
             Debug.LogError("Error printing players: " + e.Message);
+        }
+    }
+    
+    private void UpdateStartButtonState()
+    {
+        if (startGameButton != null && isHost)
+        {
+            startGameButton.interactable = AreAllPlayersReady();
+            Debug.Log("Start button interactable: " + startGameButton.interactable);
         }
     }
 
@@ -519,6 +671,119 @@ public class TestLobby : MonoBehaviour
         }
     }
 
+    public async void SetPlayerReady()
+    {
+        Debug.Log("[SetPlayerReady] Method called!");
+
+        if (currentLobby == null)
+        {
+            Debug.LogError("[SetPlayerReady] Nie jesteś w lobby!");
+            return;
+        }
+
+        if (isUpdateRefreshing)
+        {
+            Debug.LogWarning("[SetPlayerReady] Already updating - skipping this request");
+            return;
+        }
+
+        isPlayerReady = !isPlayerReady; // Toggle ready state
+        Debug.Log($"[SetPlayerReady] Local player ready state toggled to: {isPlayerReady}");
+
+        try
+        {
+            isUpdateRefreshing = true;
+
+            var playerData = new Dictionary<string, PlayerDataObject>
+            {
+                { "PlayerName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, playerName) },
+                { "IsReady", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Public, isPlayerReady ? "true" : "false") }
+            };
+
+            UpdatePlayerOptions updateOptions = new UpdatePlayerOptions
+            {
+                Data = playerData
+            };
+
+            Debug.Log($"[SetPlayerReady] Sending update to server - Player ID: {AuthenticationService.Instance.PlayerId}, Lobby ID: {currentLobby.Id}, IsReady: {isPlayerReady}");
+
+            await LobbyService.Instance.UpdatePlayerAsync(currentLobby.Id, AuthenticationService.Instance.PlayerId, updateOptions);
+
+            Debug.Log($"[SetPlayerReady] ✓ Player ready status updated on server: {isPlayerReady}");
+
+            // Wait for server to propagate changes
+            await System.Threading.Tasks.Task.Delay(300);
+
+            // Immediately refresh to sync with server
+            await RefreshLobby();
+            Debug.Log("[SetPlayerReady] Lobby refreshed after ready update");
+
+            lastUpdateTime = Time.time;
+        }
+        catch (LobbyServiceException e)
+        {
+            Debug.LogError($"[SetPlayerReady] LobbyServiceException: {e.Message}");
+            isPlayerReady = !isPlayerReady;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[SetPlayerReady] Unexpected exception: {e}");
+            isPlayerReady = !isPlayerReady;
+        }
+        finally
+        {
+            isUpdateRefreshing = false;
+        }
+    }
+
+    private bool AreAllPlayersReady()
+    {
+        if (currentLobby == null || currentLobby.Players == null)
+        {
+            Debug.Log("[AreAllPlayersReady] Lobby or players list is null");
+            return false;
+        }
+
+        if (currentLobby.Players.Count < 2)
+        {
+            Debug.Log($"[AreAllPlayersReady] Not enough players. Current: {currentLobby.Players.Count}");
+            return false;
+        }
+
+        int readyCount = 0;
+        int totalCount = currentLobby.Players.Count;
+
+        foreach (Player player in currentLobby.Players)
+        {
+            string playerNameDebug = "Unknown";
+            bool playerReady = false;
+
+            if (player.Data != null)
+            {
+                if (player.Data.ContainsKey("PlayerName") && player.Data["PlayerName"] != null)
+                {
+                    playerNameDebug = player.Data["PlayerName"].Value;
+                }
+
+                if (player.Data.ContainsKey("IsReady") && player.Data["IsReady"] != null)
+                {
+                    playerReady = player.Data["IsReady"].Value == "true";
+                }
+            }
+
+            Debug.Log($"[AreAllPlayersReady] {playerNameDebug}: Ready={playerReady}");
+
+            if (playerReady)
+            {
+                readyCount++;
+            }
+        }
+
+        bool allReady = readyCount == totalCount;
+        Debug.Log($"[AreAllPlayersReady] Summary: {readyCount}/{totalCount} ready. All ready: {allReady}");
+        return allReady;
+    }
+
     public async Task JoinLobbyById(string lobbyId)
     {
         try
@@ -568,7 +833,14 @@ public class TestLobby : MonoBehaviour
     {
         if (isHost && currentLobby != null)
         {
-            LobbyRelayManager.Instance.HostStartGame(currentLobby);
+            if (AreAllPlayersReady())
+            {
+                LobbyRelayManager.Instance.HostStartGame(currentLobby);
+            }
+            else
+            {
+                Debug.LogWarning("Nie wszyscy gracze są gotowi!");
+            }
         }
         else if (!isHost && currentLobby != null)
         {

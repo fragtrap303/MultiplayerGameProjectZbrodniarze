@@ -145,7 +145,7 @@ public class ServerSearcher : MonoBehaviour
             Debug.Log("[JoinLobby] Calling TestLobby.JoinLobbyById...");
             await TestLobby.Instance.JoinLobbyById(lobbyId);
 
-            Debug.Log($"[JoinLobby] ✓ Successfully joined lobby: {lobbyName}");
+            Debug.Log($"[JoinLobby] Successfully joined lobby: {lobbyName}");
 
             // Check windows exist before trying to change them
             if (serverListWindow == null)

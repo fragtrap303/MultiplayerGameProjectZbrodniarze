@@ -73,6 +73,22 @@ public class TestRelay : MonoBehaviour
         }
     }
 
+    public void CloseConnection()
+    {
+        if (NetworkManager.Singleton != null)
+        {
+            if (NetworkManager.Singleton.IsHost)
+            {
+                NetworkManager.Singleton.Shutdown();
+                Debug.Log("Host connection closed.");
+            }
+            else if (NetworkManager.Singleton.IsClient)
+            {
+                NetworkManager.Singleton.Shutdown();
+                Debug.Log("Client connection closed.");
+            }
+        }
+    }
     // Oczekaj na zakończenie autoryzacji gracza przed kontynuowaniem
     public async Task WaitForAuthentication()
     {
