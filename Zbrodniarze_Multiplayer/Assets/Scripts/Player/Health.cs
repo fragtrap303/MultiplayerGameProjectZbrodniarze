@@ -26,6 +26,14 @@ public class Health : NetworkBehaviour
             joint.GetComponent<Rigidbody>().isKinematic = true;
         }
     }
+    private void Update()
+    { 
+            if (Input.GetKeyDown(KeyCode.O))
+        {
+            Respawn();
+        }
+    }
+
 
     public override void OnNetworkSpawn()
     {
@@ -97,11 +105,14 @@ public class Health : NetworkBehaviour
 
     public void Respawn()
     {
-        if (!IsServer)
-            return;
-
         currentHealth.Value = maxHealth;
         ApplyDeathState(false);
+       
+        anim.enabled = true;
+        foreach (GameObject joint in joints)
+        {
+            joint.GetComponent<Rigidbody>().isKinematic = true;
+        }
     }
 
     public float GetCurrentHealth()
