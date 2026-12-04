@@ -6,6 +6,7 @@ public class MainMenuManager : MonoBehaviour
 
     public GameObject serverList;
     public GameObject lobbyWindow;
+    public GameObject creditsWindow;
 
     private bool isIntroPlaying;
 
@@ -36,5 +37,20 @@ public class MainMenuManager : MonoBehaviour
     public void openLobbyWindow()
     {
         lobbyWindow.SetActive(true);
+    }
+
+    public void closeGame()
+    {
+        Application.Quit();
+    }
+
+    public void openCreditsWindow()
+    {
+        creditsWindow.SetActive(true);
+    }
+
+    public void closeCreditsWindow()
+    {
+        creditsWindow.SetActive(false);
     }
 }
