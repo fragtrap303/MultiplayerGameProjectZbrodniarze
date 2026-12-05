@@ -5,6 +5,7 @@ using UnityEngine.UI;
 
 public class Health : NetworkBehaviour
 {
+    
     public GameObject[] joints;
     public Animator anim;
 
@@ -14,19 +15,42 @@ public class Health : NetworkBehaviour
     private Renderer[] playerRenderers;
     private Collider[] playerColliders;
     private RoundManager roundManager;
+    
+    private Rigidbody[] ragdollBodies;
+    private CharacterController characterController;
+    private bool isRagdolled;
+    [SerializeField] private float respawnDelay = 7f;
+
+    private Vector3[] startLocalPos;
+    private Quaternion[] startLocalRot;
+
+    public Animator damageOverlay;
 
     // Event that fires when health changes (for local UI only)
     public event System.Action<float, float> HealthChanged;
 
     private void Awake()
     {
+        Debug.Log($"{name} anim obj={anim.gameObject.name} enabled={anim.enabled} activeInHierarchy={anim.gameObject.activeInHierarchy}", anim);
         playerRenderers = GetComponentsInChildren<Renderer>(true);
         playerColliders = GetComponentsInChildren<Collider>(true);
+        characterController = GetComponent<CharacterController>();
+
+        var list = new System.Collections.Generic.List<Rigidbody>();
+        foreach (Rigidbody rb in GetComponentsInChildren<Rigidbody>(true))
+            if (rb.gameObject != gameObject)
+                list.Add(rb);
+        ragdollBodies = list.ToArray();
         
         anim.enabled = true;
-        foreach (GameObject joint in joints)
+        foreach (Rigidbody rb in ragdollBodies)
+            rb.isKinematic = true;
+        startLocalPos = new Vector3[ragdollBodies.Length];
+        startLocalRot = new Quaternion[ragdollBodies.Length];
+        for (int i = 0; i < ragdollBodies.Length; i++)
         {
-            joint.GetComponent<Rigidbody>().isKinematic = true;
+            startLocalPos[i] = ragdollBodies[i].transform.localPosition;
+            startLocalRot[i] = ragdollBodies[i].transform.localRotation;
         }
     }
 
@@ -38,6 +62,8 @@ public class Health : NetworkBehaviour
         {
             Debug.LogWarning("Health: RoundManager not found in scene!");
         }
+        anim.Rebind();
+        anim.Update(0f);
     }
 
     private void Update()
@@ -82,28 +108,33 @@ public class Health : NetworkBehaviour
 
         Debug.Log($"{gameObject.name} HP: {currentHealth.Value}/{maxHealth}");
 
-        if (currentHealth.Value <= 0f)
-        {
-            Die();
-        }
+        // if (currentHealth.Value <= 0f)
+        // {
+        //     Die();
+        // }
     }
 
     private void Die()
     {
         Debug.Log($"{gameObject.name} died");
-        ApplyDeathState(true);
-
-        anim.enabled = false;
-        foreach (GameObject joint in joints)
-        {
-            joint.GetComponent<Rigidbody>().isKinematic = false;
-        }
+        // ApplyDeathState(true);
 
         // End the round when player dies (server only)
         if (IsServer && roundManager != null)
         {
             Debug.Log("Round ending due to player death");
             roundManager.EndRound();
+        }
+        if (IsServer) StartCoroutine(RespawnAfterDelay());
+    }
+
+    private System.Collections.IEnumerator RespawnAfterDelay()
+    {
+        yield return new WaitForSeconds(respawnDelay);
+
+        if (IsSpawned && currentHealth.Value <= 0f)
+        {
+            currentHealth.Value = maxHealth;
         }
     }
 
@@ -112,16 +143,26 @@ public class Health : NetworkBehaviour
         if (IsOwner)
         {
             HealthChanged?.Invoke(newHealth, maxHealth);
+            if (newHealth < oldHealth)
+            {
+                damageOverlay.SetTrigger("damaged");
+            }
         }
-
+        
         if (newHealth <= 0f && oldHealth > 0f)
         {
+            ApplyDeathState(true);
             Die();
+        }
+        else if (newHealth > 0f && oldHealth <= 0f)
+        {
+            ApplyDeathState(false);
         }
     }
 
     private void ApplyDeathState(bool isDead)
     {
+        SetRagdoll(isDead);
         Debug.Log(isDead ? "Player is dead" : "Player is alive");
     }
 
@@ -140,23 +181,6 @@ public class Health : NetworkBehaviour
     private void RespawnServerRpc()
     {
         currentHealth.Value = maxHealth;
-        ApplyDeathState(false);
-
-        // Reset ragdoll pose before re-enabling animator
-        foreach (GameObject joint in joints)
-        {
-            Rigidbody rb = joint.GetComponent<Rigidbody>();
-            if (rb != null)
-            {
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
-                rb.isKinematic = true;
-            }
-        }
-
-        // Reset animator state
-        anim.enabled = true;
-        anim.SetTrigger("Reset");
 
         Debug.Log($"{gameObject.name} respawned!");
     }
@@ -169,5 +193,43 @@ public class Health : NetworkBehaviour
     public float GetMaxHealth()
     {
         return maxHealth;
+    }
+
+    void SetRagdoll(bool ragdoll)
+    {
+        if (ragdoll == isRagdolled) return;
+            isRagdolled = ragdoll;
+        anim.enabled = !ragdoll;
+        Debug.Log($"{name} anim obj={anim.gameObject.name} enabled={anim.enabled} activeInHierarchy={anim.gameObject.activeInHierarchy}", anim);
+        foreach (Rigidbody rb in ragdollBodies)
+        {
+            if (ragdoll)
+            {
+                rb.isKinematic = false;
+            }
+            else
+            {
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                }
+                rb.isKinematic = true;
+            }
+        }
+        if (!ragdoll)
+        {
+            for (int i = 0; i < ragdollBodies.Length; i++)
+            {
+                ragdollBodies[i].transform.localPosition = startLocalPos[i];
+                ragdollBodies[i].transform.localRotation = startLocalRot[i];
+            }
+            anim.Rebind();
+            anim.Update(0f);
+        }
+        int nonKin = 0;
+        foreach (Rigidbody r in GetComponentsInChildren<Rigidbody>(true))
+        if (!r.isKinematic) nonKin++;
+            Debug.Log($"{name} SetRagdoll({ragdoll}) animEnabled={anim.enabled} nonKinematicBodies={nonKin} joints={joints.Length} allBodies={GetComponentsInChildren<Rigidbody>(true).Length}");
     }
 }
