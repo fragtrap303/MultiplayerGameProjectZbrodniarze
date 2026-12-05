@@ -189,11 +189,27 @@ namespace EasyPeasyFirstPersonController
             playerAnimator.SetFloat("Blend", targetBlend, 0.1f, Time.deltaTime);
             FPSAnimator.SetFloat("Blend", targetBlend, 0.1f, Time.deltaTime);
 
-            //Debug.Log(targetBlend);
+            // Sync animations across network for remote players
+            SyncAnimationParametersServerRpc(targetBlend, Input.GetKey(KeyCode.LeftControl));
 
             currentState.UpdateState();
             HandleRotation();
             UpdateVisuals();
+        }
+
+        [ServerRpc]
+        private void SyncAnimationParametersServerRpc(float blend, bool isCrouching)
+        {
+            SyncAnimationParametersClientRpc(blend, isCrouching);
+        }
+
+        [ClientRpc]
+        private void SyncAnimationParametersClientRpc(float blend, bool isCrouching)
+        {
+            if (IsOwner) return; // Only update remote players
+            
+            playerAnimator.SetFloat("Blend", blend, 0.1f, Time.deltaTime);
+            playerAnimator.SetBool("isCrouching", isCrouching);
         }
 
         private void HandleRotation()

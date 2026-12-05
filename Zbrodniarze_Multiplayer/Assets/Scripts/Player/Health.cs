@@ -86,7 +86,14 @@ public class Health : NetworkBehaviour
         }
 
         ApplyDeathState(currentHealth.Value <= 0f);
-        
+
+        // Explicitly reset animator to idle state
+        if (anim != null && anim.enabled)
+        {
+            anim.SetFloat("Blend", 0f);
+            anim.SetBool("isCrouching", false);
+        }
+
         // Notify UI of current health
         if (IsOwner)
         {
@@ -226,6 +233,10 @@ public class Health : NetworkBehaviour
             }
             anim.Rebind();
             anim.Update(0f);
+
+            // Ensure animator starts in idle state
+            anim.SetFloat("Blend", 0f);
+            anim.SetBool("isCrouching", false);
         }
         int nonKin = 0;
         foreach (Rigidbody r in GetComponentsInChildren<Rigidbody>(true))
