@@ -189,7 +189,7 @@ namespace EasyPeasyFirstPersonController
             playerAnimator.SetFloat("Blend", targetBlend, 0.1f, Time.deltaTime);
             FPSAnimator.SetFloat("Blend", targetBlend, 0.1f, Time.deltaTime);
 
-            Debug.Log(targetBlend);
+            //Debug.Log(targetBlend);
 
             currentState.UpdateState();
             HandleRotation();

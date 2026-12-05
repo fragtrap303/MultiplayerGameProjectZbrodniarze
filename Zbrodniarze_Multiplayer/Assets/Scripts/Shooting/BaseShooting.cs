@@ -28,6 +28,11 @@ public class BaseShooting : NetworkBehaviour
     [SerializeField] private KeyCode reloadKey = KeyCode.R;
     [SerializeField] private bool autoReloadWhenEmpty = true;
 
+    // NetworkVariables for synchronization
+    private NetworkVariable<int> networkCurrentAmmo = new();
+    private NetworkVariable<int> networkReserveAmmo = new();
+    private NetworkVariable<bool> networkIsReloading = new();
+
     [Header("References")]
     [SerializeField] private Animator playerAnimator;
     [SerializeField] private Animator FPSAnimator;
@@ -35,21 +40,14 @@ public class BaseShooting : NetworkBehaviour
     [SerializeField] private shootParticlesPlay shootParticles;
     [SerializeField] private GameObject flashlight;
 
-    [Header("UI Animations")]
-
-    [SerializeField] private Animator uiAnimatorCrosshair;
-    [SerializeField] private Animator uiAnimatorCogs;
-    [SerializeField] private ParticleSystem ammoParticles;
-
     private float nextFireTime;
     private bool isBursting;
-    private bool isReloading;
-    private int currentAmmo;
-    private int reserveAmmo;
-    public int CurrentAmmo => currentAmmo;
-    public int ReserveAmmo => reserveAmmo;
+    
+    // Local references to network variables
+    public int CurrentAmmo => networkCurrentAmmo.Value;
+    public int ReserveAmmo => networkReserveAmmo.Value;
     public int MagazineSize => magazineSize;
-    public bool IsReloading => isReloading;
+    public bool IsReloading => networkIsReloading.Value;
     public WeaponConfig Weapon => weaponConfig;
 
     public event System.Action<int, int> AmmoChanged;
@@ -57,29 +55,29 @@ public class BaseShooting : NetworkBehaviour
 
     private void Update()
     {
-        if (!IsOwner) return;
+        if (!IsOwner)
+        {
+            //Debug.Log($"BaseShooting.Update - NOT owner on {gameObject.name}");
+            return;
+        }
 
         if (Input.GetKeyDown(reloadKey))
         {
-            uiAnimatorCogs.SetBool("isReloading", true);
-            uiAnimatorCrosshair.SetBool("isReloading", true);
+            Debug.Log($"Reload key pressed on {gameObject.name} - Calling RequestReloadServerRpc");
             RequestReloadServerRpc();
         }
 
-        if (isReloading)
+        if (networkIsReloading.Value)
             return;
-        uiAnimatorCogs.SetBool("isReloading", false);
-        uiAnimatorCrosshair.SetBool("isReloading", false);
+
         switch (fireMode)
         {
             case FireMode.Single:
                 HandleSingleFire();
                 break;
-
             case FireMode.Automatic:
                 HandleAutomaticFire();
                 break;
-
             case FireMode.Burst:
                 HandleBurstFire();
                 break;
@@ -87,34 +85,50 @@ public class BaseShooting : NetworkBehaviour
 
         if(Input.GetKeyDown(KeyCode.F))
         {
-            switch(flashlight.activeSelf) 
-            {
-                case true:
-                    flashlight.SetActive(false);
-                    break;
-                case false:
-                    flashlight.SetActive(true);
-                    break;
-            }
+            flashlight.SetActive(!flashlight.activeSelf);
         }
     }
 
     public override void OnNetworkSpawn()
     {
-        if (IsOwner)
+        Debug.Log($"BaseShooting.OnNetworkSpawn - IsOwner: {IsOwner}, IsServer: {IsServer}, ClientId: {OwnerClientId}");
+
+        // Subscribe to changes (all players can listen)
+        networkCurrentAmmo.OnValueChanged += OnAmmoChanged;
+        networkReserveAmmo.OnValueChanged += OnAmmoChanged;
+        networkIsReloading.OnValueChanged += OnReloadStateChanged;
+
+        // ONLY SERVER initializes values
+        if (IsServer)
         {
-            currentAmmo = magazineSize;
-            reserveAmmo = startingReserveAmmo;
-            NotifyAmmoChanged();
+            networkCurrentAmmo.Value = magazineSize;
+            networkReserveAmmo.Value = startingReserveAmmo;
+            Debug.Log($"Server initialized ammo for ClientId {OwnerClientId}: {networkCurrentAmmo.Value}/{networkReserveAmmo.Value}");
         }
+
+        // All players get initial UI update
+        NotifyAmmoChanged();
+    }
+    private void InitializeUI()
+    {
+        NotifyAmmoChanged();
     }
 
-    
+
+    private void OnAmmoChanged(int oldValue, int newValue)
+    {
+        NotifyAmmoChanged();
+    }
+
+    private void OnReloadStateChanged(bool oldValue, bool newValue)
+    {
+        ReloadStateChanged?.Invoke(newValue);
+    }
+
     public void ApplyWeapon(WeaponConfig w)
     {
-        StopAllCoroutines();   
+        StopAllCoroutines();
         isBursting = false;
-        isReloading = false;
 
         fireMode = w.fireMode;
         fireRate = w.fireRate;
@@ -127,12 +141,19 @@ public class BaseShooting : NetworkBehaviour
         startingReserveAmmo = w.startingReserveAmmo;
         reloadTime = w.reloadTime;
 
-        currentAmmo = magazineSize;
-        reserveAmmo = startingReserveAmmo;
-        nextFireTime = 0f;
+        // Pass only serializable values
+        ApplyWeaponServerRpc(w.magazineSize, w.startingReserveAmmo);
 
-        NotifyAmmoChanged();
+        nextFireTime = 0f;
         ReloadStateChanged?.Invoke(false);
+    }
+
+    [ServerRpc]
+    private void ApplyWeaponServerRpc(int newMagazineSize, int newStartingReserveAmmo)
+    {
+        networkCurrentAmmo.Value = newMagazineSize;
+        networkReserveAmmo.Value = newStartingReserveAmmo;
+        NotifyAmmoChanged();
     }
 
     private void HandleSingleFire()
@@ -169,13 +190,11 @@ public class BaseShooting : NetworkBehaviour
 
         for (int i = 0; i < burstCount; i++)
         {
-            
-            if (isReloading || currentAmmo <= 0)
+            if (networkIsReloading.Value || networkCurrentAmmo.Value <= 0)
                 break;
 
             Shoot();
 
-            
             if (i < burstCount - 1)
                 yield return new WaitForSeconds(fireRate);
         }
@@ -186,15 +205,11 @@ public class BaseShooting : NetworkBehaviour
 
     private void Shoot()
     {
-        if (isReloading || currentAmmo <= 0)
+        if (networkIsReloading.Value || networkCurrentAmmo.Value <= 0)
             return;
-        
-        uiAnimatorCrosshair.SetTrigger("hasShot");
-        uiAnimatorCogs.SetTrigger("hasShot");
+
         shootParticles.ShootParticles();
-        ammoParticles.Emit(1);
-        currentAmmo--;
-        NotifyAmmoChanged();
+        UpdateAmmoServerRpc();
 
         for (int i = 0; i < projectilesPerShot; i++)
         {
@@ -202,9 +217,29 @@ public class BaseShooting : NetworkBehaviour
             ShootProjectile();
         }
 
-        if (currentAmmo <= 0 && autoReloadWhenEmpty && reserveAmmo > 0)
+        // Auto-reload after ammo is reduced
+        if (autoReloadWhenEmpty && networkReserveAmmo.Value > 0)
+        {
+            // Call after a frame so ammo reduction syncs first
+            Invoke(nameof(CheckAutoReload), 0.01f);
+        }
+    }
+
+    private void CheckAutoReload()
+    {
+        if (networkCurrentAmmo.Value <= 0 && networkReserveAmmo.Value > 0)
         {
             RequestReloadServerRpc();
+        }
+    }
+
+    [ServerRpc]
+    private void UpdateAmmoServerRpc()
+    {
+        if (networkCurrentAmmo.Value > 0)
+        {
+            networkCurrentAmmo.Value--;
+            NotifyAmmoChanged();
         }
     }
 
@@ -232,7 +267,6 @@ public class BaseShooting : NetworkBehaviour
             Quaternion.LookRotation(direction)
         );
 
-        
         if (weaponConfig != null && weaponConfig.damage > 0f)
             projectile.Configure(weaponConfig);
 
@@ -266,37 +300,43 @@ public class BaseShooting : NetworkBehaviour
     [ServerRpc]
     private void RequestReloadServerRpc()
     {
-        if (isReloading ||
-            currentAmmo >= magazineSize ||
-            reserveAmmo <= 0)
-            return;
+        Debug.Log($"RequestReloadServerRpc called on server for ClientId {OwnerClientId}, IsServer={IsServer}");
 
+        if (networkIsReloading.Value ||
+            networkCurrentAmmo.Value >= magazineSize ||
+            networkReserveAmmo.Value <= 0)
+        {
+            Debug.Log($"Reload blocked: IsReloading={networkIsReloading.Value}, Ammo={networkCurrentAmmo.Value}, Reserve={networkReserveAmmo.Value}");
+            return;
+        }
+
+        Debug.Log($"Starting reload for ClientId {OwnerClientId}");
         StartCoroutine(ReloadRoutine());
     }
 
     private void NotifyAmmoChanged()
     {
-        AmmoChanged?.Invoke(currentAmmo, reserveAmmo);
+        AmmoChanged?.Invoke(networkCurrentAmmo.Value, networkReserveAmmo.Value);
     }
 
     private System.Collections.IEnumerator ReloadRoutine()
     {
-        isReloading = true;
+        networkIsReloading.Value = true;
         ReloadStateChanged?.Invoke(true);
 
         PlayReloadAnimationRpc();
 
         yield return new WaitForSeconds(reloadTime);
 
-        int neededAmmo = magazineSize - currentAmmo;
-        int ammoToLoad = Mathf.Min(neededAmmo, reserveAmmo);
+        int neededAmmo = magazineSize - networkCurrentAmmo.Value;
+        int ammoToLoad = Mathf.Min(neededAmmo, networkReserveAmmo.Value);
 
-        currentAmmo += ammoToLoad;
-        reserveAmmo -= ammoToLoad;
+        networkCurrentAmmo.Value += ammoToLoad;
+        networkReserveAmmo.Value -= ammoToLoad;
 
         NotifyAmmoChanged();
 
-        isReloading = false;
+        networkIsReloading.Value = false;
         ReloadStateChanged?.Invoke(false);
     }
 

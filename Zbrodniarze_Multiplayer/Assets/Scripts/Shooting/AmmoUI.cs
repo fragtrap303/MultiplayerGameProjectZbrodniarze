@@ -4,14 +4,26 @@ using UnityEngine;
 public class AmmoUI : MonoBehaviour
 {
     [Header("Ammo UI")]
-    [SerializeField] private BaseShooting baseShooting;
+    public BaseShooting baseShooting;
     [SerializeField] private TMP_Text ammoText;
     [SerializeField] private TMP_Text reloadText;
+
+    public void SetBaseShooting(BaseShooting shooting)
+    {
+        baseShooting = shooting;
+        if (baseShooting != null)
+        {
+            Debug.Log($"AmmoUI: Connected to BaseShooting");
+        }
+    }
 
     private void OnEnable()
     {
         if (baseShooting == null)
+        {
+            Debug.LogWarning("AmmoUI: baseShooting is null!");
             return;
+        }
 
         baseShooting.AmmoChanged += UpdateAmmoDisplay;
         baseShooting.ReloadStateChanged += UpdateReloadDisplay;
@@ -22,6 +34,8 @@ public class AmmoUI : MonoBehaviour
         );
 
         UpdateReloadDisplay(baseShooting.IsReloading);
+        
+        Debug.Log($"AmmoUI subscribed - Ammo: {baseShooting.CurrentAmmo}/{baseShooting.ReserveAmmo}");
     }
 
     private void OnDisable()

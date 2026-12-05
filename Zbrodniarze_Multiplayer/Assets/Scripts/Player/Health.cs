@@ -8,12 +8,15 @@ public class Health : NetworkBehaviour
     public GameObject[] joints;
     public Animator anim;
 
-    [SerializeField] private Image healthBar;
     [SerializeField] private float maxHealth = 100f;
 
     private readonly NetworkVariable<float> currentHealth = new NetworkVariable<float>();
     private Renderer[] playerRenderers;
     private Collider[] playerColliders;
+    private RoundManager roundManager;
+
+    // Event that fires when health changes (for local UI only)
+    public event System.Action<float, float> HealthChanged;
 
     private void Awake()
     {
@@ -26,14 +29,26 @@ public class Health : NetworkBehaviour
             joint.GetComponent<Rigidbody>().isKinematic = true;
         }
     }
-    private void Update()
-    { 
-            if (Input.GetKeyDown(KeyCode.O))
+
+    private void Start()
+    {
+        // Find RoundManager in scene
+        roundManager = FindFirstObjectByType<RoundManager>();
+        if (roundManager == null)
         {
-            Respawn();
+            Debug.LogWarning("Health: RoundManager not found in scene!");
         }
     }
 
+    private void Update()
+    { 
+        if (!IsOwner) return;
+        
+        if (Input.GetKeyDown(KeyCode.O))
+        {
+            RespawnServerRpc();
+        }
+    }
 
     public override void OnNetworkSpawn()
     {
@@ -45,6 +60,12 @@ public class Health : NetworkBehaviour
         }
 
         ApplyDeathState(currentHealth.Value <= 0f);
+        
+        // Notify UI of current health
+        if (IsOwner)
+        {
+            HealthChanged?.Invoke(currentHealth.Value, maxHealth);
+        }
     }
 
     public override void OnNetworkDespawn()
@@ -61,8 +82,6 @@ public class Health : NetworkBehaviour
 
         Debug.Log($"{gameObject.name} HP: {currentHealth.Value}/{maxHealth}");
 
-        healthBar.fillAmount = currentHealth.Value / maxHealth;
-
         if (currentHealth.Value <= 0f)
         {
             Die();
@@ -71,7 +90,7 @@ public class Health : NetworkBehaviour
 
     private void Die()
     {
-        Debug.Log($"{gameObject.name} umarł i nie żyje.");
+        Debug.Log($"{gameObject.name} died");
         ApplyDeathState(true);
 
         anim.enabled = false;
@@ -79,11 +98,23 @@ public class Health : NetworkBehaviour
         {
             joint.GetComponent<Rigidbody>().isKinematic = false;
         }
+
+        // End the round when player dies (server only)
+        if (IsServer && roundManager != null)
+        {
+            Debug.Log("Round ending due to player death");
+            roundManager.EndRound();
+        }
     }
 
     private void OnHealthChanged(float oldHealth, float newHealth)
     {
-        if (newHealth <= 0f)
+        if (IsOwner)
+        {
+            HealthChanged?.Invoke(newHealth, maxHealth);
+        }
+
+        if (newHealth <= 0f && oldHealth > 0f)
         {
             Die();
         }
@@ -91,28 +122,43 @@ public class Health : NetworkBehaviour
 
     private void ApplyDeathState(bool isDead)
     {
-        // foreach (Renderer playerRenderer in playerRenderers)
-        // {
-        //     playerRenderer.enabled = !isDead;
-        // }
-
-        // foreach (Collider playerCollider in playerColliders)
-        // {
-        //     playerCollider.enabled = !isDead;
-        // }
-        Debug.Log("kurwa nie żyje");
+        Debug.Log(isDead ? "Player is dead" : "Player is alive");
     }
 
     public void Respawn()
     {
+        if (!IsOwner)
+        {
+            Debug.LogWarning("Only the owner can request respawn!");
+            return;
+        }
+
+        RespawnServerRpc();
+    }
+
+    [ServerRpc]
+    private void RespawnServerRpc()
+    {
         currentHealth.Value = maxHealth;
         ApplyDeathState(false);
-       
-        anim.enabled = true;
+
+        // Reset ragdoll pose before re-enabling animator
         foreach (GameObject joint in joints)
         {
-            joint.GetComponent<Rigidbody>().isKinematic = true;
+            Rigidbody rb = joint.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+                rb.isKinematic = true;
+            }
         }
+
+        // Reset animator state
+        anim.enabled = true;
+        anim.SetTrigger("Reset");
+
+        Debug.Log($"{gameObject.name} respawned!");
     }
 
     public float GetCurrentHealth()

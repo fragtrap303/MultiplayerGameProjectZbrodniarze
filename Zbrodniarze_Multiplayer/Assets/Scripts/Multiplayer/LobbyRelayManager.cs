@@ -10,10 +10,8 @@ using UnityEngine.SceneManagement;
 public class LobbyRelayManager : MonoBehaviour
 {
     public static LobbyRelayManager Instance { get; private set; }
-
-    // SCENE NAMES - Update these if your scene names change in the future
-    private const string MAIN_MENU_SCENE = "MainMenu";  // TODO: Change if scene name changes
-    private const string GAMEPLAY_SCENE = "MultiTest";   // TODO: Change if scene name changes
+    private const string MAIN_MENU_SCENE = "MainMenu";  
+    private const string GAMEPLAY_SCENE = "MultiTest";   
 
     private bool isTransitioningToGame = false;
 
